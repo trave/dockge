@@ -26,9 +26,15 @@ export class MainSocketHandler extends SocketHandler {
         // Public Socket API
         // ***************************
 
+        // Behind an authenticating proxy (proxy-auth.ts) nobody signs in here: the proxy has already.
+        const PROXY_ONLY = "Sign-in is by the proxy in front of Dockge; Dockge's own sign-in is off.";
+
         // Setup
         socket.on("setup", async (username, password, callback) => {
             try {
+                if (server.proxyAuth) {
+                    throw new Error(PROXY_ONLY);
+                }
                 if (passwordStrength(password).value === "Too weak") {
                     throw new Error("Password is too weak. It should contain alphabetic and numeric characters. It must be at least 6 characters in length.");
                 }
@@ -65,6 +71,15 @@ export class MainSocketHandler extends SocketHandler {
             const clientIP = await server.getClientIP(socket);
 
             log.info("auth", `Login by token. IP=${clientIP}`);
+
+            if (server.proxyAuth) {
+                // A token left in the browser from before. The proxy's sign-in decides, not the token.
+                callback(socket.userID ? { ok: true } : {
+                    ok: false,
+                    msg: PROXY_ONLY,
+                });
+                return;
+            }
 
             try {
                 const decoded = jwt.verify(token, server.jwtSecret) as JWTDecoded;
@@ -130,6 +145,15 @@ export class MainSocketHandler extends SocketHandler {
             }
 
             if (!data) {
+                return;
+            }
+
+            if (server.proxyAuth) {
+                log.warn("auth", `Login by password refused: sign-in is by proxy. IP=${clientIP}`);
+                callback({
+                    ok: false,
+                    msg: PROXY_ONLY,
+                });
                 return;
             }
 
@@ -209,6 +233,10 @@ export class MainSocketHandler extends SocketHandler {
             try {
                 checkLogin(socket);
 
+                if (server.proxyAuth) {
+                    throw new Error(PROXY_ONLY);
+                }
+
                 if (! password.newPassword) {
                     throw new Error("Invalid new password");
                 }
@@ -267,6 +295,9 @@ export class MainSocketHandler extends SocketHandler {
                 // Enabled Auth + Want to Disable Auth => Check!!
                 // Enabled Auth + Want to Enable Auth => No Check
                 const currentDisabledAuth = await Settings.get("disableAuth");
+                if (server.proxyAuth && !currentDisabledAuth && data.disableAuth) {
+                    throw new Error(PROXY_ONLY);   // it would need the password, and nobody has one
+                }
                 if (!currentDisabledAuth && data.disableAuth) {
                     await doubleCheckPassword(socket, currentPassword);
                 }

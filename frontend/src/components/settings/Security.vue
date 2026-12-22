@@ -1,6 +1,12 @@
 <template>
     <div>
-        <div v-if="settingsLoaded" class="my-4">
+        <div v-if="settingsLoaded && $root.info.proxyAuth" class="my-4">
+            <p>
+                Signed in by the proxy in front of Dockge as <strong>{{ $root.info.proxyUser }}</strong>.
+                Dockge's own sign-in is off: no password, no logout here.
+            </p>
+        </div>
+        <div v-else-if="settingsLoaded" class="my-4">
             <!-- Change Password -->
             <template v-if="!settings.disableAuth">
                 <p>
