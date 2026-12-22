@@ -220,6 +220,9 @@ export default defineComponent({
 
             socket.on("info", (info) => {
                 this.info = info;
+                if (info.proxyUser) {
+                    this.username = info.proxyUser;
+                }
             });
 
             socket.on("autoLogin", () => {
