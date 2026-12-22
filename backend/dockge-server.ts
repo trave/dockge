@@ -37,6 +37,7 @@ import { AgentSocketHandler } from "./agent-socket-handler";
 import { AgentSocket } from "../common/agent-socket";
 import { ManageAgentSocketHandler } from "./socket-handlers/manage-agent-socket-handler";
 import { Terminal } from "./terminal";
+import { ProxyAuth, proxyUsername, readProxyAuth } from "./proxy-auth";
 
 export class DockgeServer {
     app : Express;
@@ -78,6 +79,11 @@ export class DockgeServer {
 
     jwtSecret : string = "";
 
+    /**
+     * Sign-in by an authenticating reverse proxy (proxy-auth.ts); undefined when Dockge signs people in itself
+     */
+    proxyAuth : ProxyAuth | undefined;
+
     stacksDir : string = "";
 
     /**
@@ -98,6 +104,16 @@ export class DockgeServer {
 
         // Log NODE ENV
         log.info("server", "NODE_ENV: " + process.env.NODE_ENV);
+
+        try {
+            this.proxyAuth = readProxyAuth();
+        } catch (e) {
+            log.error("server", e instanceof Error ? e.message : String(e));
+            process.exit(1);
+        }
+        if (this.proxyAuth) {
+            log.info("auth", `Sign-in by proxy: header ${this.proxyAuth.header}, from ${[ ...this.proxyAuth.addresses ].join(", ")}; Dockge's own sign-in is off`);
+        }
 
         // Default stacks directory
         let defaultStacksDir;
@@ -274,7 +290,9 @@ export class DockgeServer {
 
             this.sendInfo(dockgeSocket, true);
 
-            if (this.needSetup) {
+            if (this.proxyAuth) {
+                // Neither the setup page nor a login form: the proxy is the only way in.
+            } else if (this.needSetup) {
                 log.info("server", "Redirect to setup page");
                 dockgeSocket.emit("setup");
             }
@@ -300,7 +318,9 @@ export class DockgeServer {
             // ***************************
 
             log.debug("auth", "check auto login");
-            if (await Settings.get("disableAuth")) {
+            if (this.proxyAuth) {
+                await this.loginByProxy(dockgeSocket, socket);
+            } else if (await Settings.get("disableAuth")) {
                 log.info("auth", "Disabled Auth: auto login to admin");
                 this.afterLogin(dockgeSocket, await R.findOne("user") as User);
                 dockgeSocket.emit("autoLogin");
@@ -325,6 +345,38 @@ export class DockgeServer {
                 log.debug("terminal", "Terminal count: " + Terminal.getTerminalCount());
             }, 5000);
         }
+    }
+
+    /**
+     * Sign in the person the proxy names, as Dockge's one account; create that account on first use
+     */
+    async loginByProxy(dockgeSocket : DockgeSocket, socket : Socket) {
+        if (!this.proxyAuth) {
+            return;
+        }
+        const remoteAddress = socket.client.conn.remoteAddress;
+        const name = proxyUsername(this.proxyAuth, remoteAddress, socket.request.headers);
+        if (name === undefined) {
+            log.warn("auth", `Sign-in by proxy refused: no user from the proxy. Address=${remoteAddress}`);
+            dockgeSocket.emit("proxyAuthRefused");
+            return;
+        }
+
+        let user = await R.findOne("user", " active = 1 ORDER BY id ") as User | null;
+        if (!user) {
+            const bean = R.dispense("user");
+            bean.username = name;
+            bean.password = generatePasswordHash(genSecret(64));   // never used: there is no password login
+            await R.store(bean);
+            this.needSetup = false;
+            log.info("auth", `Created Dockge's account "${name}" for the proxy's first user`);
+            user = await R.findOne("user", " active = 1 ORDER BY id ") as User;
+        }
+
+        dockgeSocket.proxyUser = name;
+        await this.afterLogin(dockgeSocket, user);
+        dockgeSocket.emit("autoLogin");
+        log.info("auth", `Signed in by proxy: ${name} (as Dockge account ${user.username})`);
     }
 
     async afterLogin(socket : DockgeSocket, user : User) {
@@ -435,6 +487,8 @@ export class DockgeServer {
         }
 
         socket.emit("info", {
+            proxyAuth: this.proxyAuth !== undefined,
+            proxyUser: (socket as DockgeSocket).proxyUser,
             version: versionProperty,
             latestVersion: latestVersionProperty,
             isContainer,

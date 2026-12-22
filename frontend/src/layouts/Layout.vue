@@ -72,7 +72,7 @@
                                 </router-link>
                             </li>
 
-                            <li>
+                            <li v-if="! $root.info.proxyAuth">
                                 <button class="dropdown-item" @click="$root.logout">
                                     <font-awesome-icon icon="sign-out-alt" />
                                     {{ $t("Logout") }}
@@ -90,7 +90,11 @@
             </div>
 
             <router-view v-if="$root.loggedIn" />
-            <Login v-if="! $root.loggedIn && $root.allowLoginDialog" />
+            <div v-if="! $root.loggedIn && $root.allowLoginDialog && $root.info.proxyAuth" class="container mt-5">
+                <h4>Not signed in</h4>
+                <p>Sign-in is by the proxy in front of Dockge, and this connection did not come through it signed in. Reload the page.</p>
+            </div>
+            <Login v-else-if="! $root.loggedIn && $root.allowLoginDialog" />
         </main>
     </div>
 </template>

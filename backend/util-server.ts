@@ -18,6 +18,7 @@ export interface DockgeSocket extends Socket {
     consoleTerminal? : Terminal;
     instanceManager : AgentManager;
     endpoint : string;
+    proxyUser? : string;   // who the authenticating proxy signed in, when Dockge runs behind one
     emitAgent : (eventName : string, ...args : unknown[]) => void;
 }
 
